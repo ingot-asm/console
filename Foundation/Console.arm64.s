@@ -31,6 +31,7 @@ l_console_table:
     .quad _sqlfn_name, _sqlfn_command   // hidden: SQL function library test hook (Database/Sqlite/FuncTest)
     .quad _btw_name, _btw_command       // hidden: storage write-layer test hook (Database/Sqlite/WriteTest)
     .quad _mt_name, _mt_command         // hidden: SQL engine thread test hook (Database/Sqlite/ThreadTest)
+    .quad _prep_name, _prep_command     // hidden: kept prepared statements / re-prepare (Database/Sqlite/PrepTest)
     .quad 0, 0
 
 SECTION_CSTRING
@@ -139,7 +140,10 @@ Lc_dbsql:
 // ---------------------------------------------------------------------------
 //  tinker --execute=<expr> (or --execute <expr>): evaluate one expression
 //  with the Blade expression engine, print json_encode(result) and "\n".
-//  Trailing `;` are allowed. An engine error goes to stderr, exit 1.
+//  Trailing `;` are allowed. A thrown PHP exception (D5) prints
+//  "ERROR <class>: <message>" on stdout, exit 0 (the oracle's format); any
+//  other engine error goes to stderr, exit 1. The database connection ends
+//  as PHP's would (_db_request_end: an open transaction is rolled back).
 // ---------------------------------------------------------------------------
 Lc_tinker:
     ENTER
@@ -185,6 +189,7 @@ Lc_tinker:
     bl _view_reset
     bl _session_reset
     TSTG xzr, T_val_error, x9
+    TSTG xzr, T_val_exc, x9
     sub sp, sp, #MEMJMP_SIZE        // PHP's fatal "Allowed memory size …":
     mov x0, sp                      // logged on stderr, exit status 255
     bl _mem_catch
@@ -200,6 +205,7 @@ Lc_tinker:
     bl _print_cstr
     bl _mem_uncatch
     add sp, sp, #MEMJMP_SIZE
+    bl _db_request_end              // D5: as PHP exits (PDO's destructor)
     mov x0, #0
     LEAVE
 9:  bl _mem_fatal_log
@@ -208,12 +214,28 @@ Lc_tinker:
     LEAVE
 61: bl _mem_uncatch
     add sp, sp, #MEMJMP_SIZE
+    TLDG x9, T_val_exc              // D5: a thrown exception, as the oracle
+    cbz x9, 6f                      // prints it: "ERROR <class>: <message>"
+    LSTR x0, "ERROR "               // on stdout, exit status 0
+    bl _print_cstr
+    TLDG x0, T_val_exc
+    bl _print_cstr
+    LSTR x0, ": "
+    bl _print_cstr
+    TLDG x0, T_val_error
+    bl _print_cstr
+    LSTR x0, "\n"
+    bl _print_cstr
+    bl _db_request_end
+    mov x0, #0
+    LEAVE
 6:  LSTR x0, "tinker: "
     bl _eprint_cstr
     TLDG x0, T_val_error
     bl _eprint_cstr
     LSTR x0, "\n"
     bl _eprint_cstr
+    bl _db_request_end
     mov x0, #1
     LEAVE
 8:  LSTR x0, "Usage: ingot tinker --execute=<expression>\n"

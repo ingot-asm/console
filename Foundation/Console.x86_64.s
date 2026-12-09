@@ -30,6 +30,7 @@ l_console_table:
     .quad _sqlfn_name, _sqlfn_command   # hidden: SQL function library test hook (Database/Sqlite/FuncTest)
     .quad _btw_name, _btw_command       # hidden: storage write-layer test hook (Database/Sqlite/WriteTest)
     .quad _mt_name, _mt_command         # hidden: SQL engine thread test hook (Database/Sqlite/ThreadTest)
+    .quad _prep_name, _prep_command     # hidden: kept prepared statements / re-prepare (Database/Sqlite/PrepTest)
     .quad 0, 0
 
 SECTION_CSTRING
@@ -144,7 +145,10 @@ Lc_dbsql:
 # ---------------------------------------------------------------------------
 #  tinker --execute=<expr> (or --execute <expr>): evaluate one expression
 #  with the Blade expression engine, print json_encode(result) and "\n".
-#  Trailing `;` are allowed. An engine error goes to stderr, exit 1.
+#  Trailing `;` are allowed. A thrown PHP exception (D5) prints
+#  "ERROR <class>: <message>" on stdout, exit 0 (the oracle's format); any
+#  other engine error goes to stderr, exit 1. The database connection ends
+#  as PHP's would (_db_request_end: an open transaction is rolled back).
 #    rbx argc, r12 argv, r13 arg index, r14 expr ptr, r15 expr len
 # ---------------------------------------------------------------------------
 Lc_tinker:
@@ -193,6 +197,7 @@ Lc_tinker:
     call _view_reset
     call _session_reset
     mov qword ptr fs:[T_val_error], 0
+    mov qword ptr fs:[T_val_exc], 0
     sub rsp, MEMJMP_SIZE                    # PHP's fatal "Allowed memory size ...":
     mov rdi, rsp                            # logged on stderr, exit status 255
     call _mem_catch
@@ -213,18 +218,35 @@ Lc_tinker:
     LSTR rdi, "\n"
     call _print_cstr
     call _mem_uncatch
+    call _db_request_end                    # D5: as PHP exits (PDO's destructor)
     xor eax, eax
     LEAVE
 9:  call _mem_fatal_log
     mov eax, 255
     LEAVE
 61: call _mem_uncatch
+    cmp qword ptr fs:[T_val_exc], 0         # D5: a thrown exception, as the oracle
+    je 6f                                   # prints it: "ERROR <class>: <message>"
+    LSTR rdi, "ERROR "                      # on stdout, exit status 0
+    call _print_cstr
+    mov rdi, qword ptr fs:[T_val_exc]
+    call _print_cstr
+    LSTR rdi, ": "
+    call _print_cstr
+    mov rdi, qword ptr fs:[T_val_error]
+    call _print_cstr
+    LSTR rdi, "\n"
+    call _print_cstr
+    call _db_request_end
+    xor eax, eax
+    LEAVE
 6:  LSTR rdi, "tinker: "
     call _eprint_cstr
     mov rdi, qword ptr fs:[T_val_error]
     call _eprint_cstr
     LSTR rdi, "\n"
     call _eprint_cstr
+    call _db_request_end
     mov eax, 1
     LEAVE
 8:  LSTR rdi, "Usage: ingot tinker --execute=<expression>\n"
