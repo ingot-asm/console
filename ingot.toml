@@ -1,0 +1,22 @@
+# ingot/console — draft manifest (P1-0; PACKAGES.md "The manifest"). Read by
+# tools/modules.sh and tools/deps.sh while every package still lives in the
+# framework repository.
+name         = "ingot/console"
+version      = "0.1.0"
+description  = "Commands and tinker."
+license      = "MIT"
+abi          = 1
+targets      = ["linux-x86_64", "linux-arm64", "darwin-arm64"]
+capabilities = []
+
+[require]
+"ingot/core" = "^0.1"
+"ingot/lang" = "^0.1"
+"ingot/http" = "^0.1"
+
+[require-dev]   # the test host: tinker, view:render, db:sql need the kernel
+"ingot/foundation" = "^0.1"
+
+[build]
+sources = ["src"]
+headers = ["include"]   # include/arch/<arch>/ too, when present

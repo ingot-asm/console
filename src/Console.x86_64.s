@@ -4,10 +4,10 @@
 #  `commands` registry (include/registry.inc): every module registers its own.
 #  This file holds the console's own commands (Console/registry.s):
 #
-#    ingot tinker --execute=<expr>   evaluate one expression, print its
+#    anvil tinker --execute=<expr>   evaluate one expression, print its
 #                                      json_encode + "\n" (the DB test entry)
-#    ingot migrate[:fresh|:rollback|:status], db:seed          (not yet: exit 2)
-#    ingot __selftest [path]         file syscalls + heap self test (hidden)
+#    anvil migrate[:fresh|:rollback|:status], db:seed          (not yet: exit 2)
+#    anvil __selftest [path]         file syscalls + heap self test (hidden)
 #
 #  Elsewhere: db:sql, db:dump and the hidden test hooks (Database/Sqlite).
 #
@@ -30,7 +30,7 @@ FN _console_command
     cmp rbx, 2
     jl 9f
     mov rdi, qword ptr [r12 + 8]
-    call _command_find                      # the commands registry (Support/Registry)
+    call _core_command_find                      # the commands registry (Support/Registry)
     test rax, rax
     jz 8f
     mov rdi, rbx
@@ -41,13 +41,13 @@ FN _console_command
 9:  LEAVE
 
 # migrate, migrate:fresh, migrate:rollback, migrate:status, db:seed
-    .globl _cmd_pending
-_cmd_pending:
+    .globl _console_cmd_pending
+_console_cmd_pending:
     ENTER
     mov rdi, qword ptr [rsi + 8]
-    call _eprint_cstr
+    call _core_eprint_cstr
     LSTR rdi, ": not implemented yet\n"
-    call _eprint_cstr
+    call _core_eprint_cstr
     mov eax, 2
     LEAVE
 
@@ -60,8 +60,8 @@ _cmd_pending:
 #  as PHP's would (HOOK_REQUEST_END: the database rolls an open transaction back).
 #    rbx argc, r12 argv, r13 arg index, r14 expr ptr, r15 expr len
 # ---------------------------------------------------------------------------
-    .globl _cmd_tinker
-_cmd_tinker:
+    .globl _console_cmd_tinker
+_console_cmd_tinker:
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -72,7 +72,7 @@ _cmd_tinker:
     inc r13
     mov rdi, r14
     LSTR rsi, "--execute"
-    call _str_cmp_eq
+    call _core_str_cmp_eq
     test rax, rax
     jz 2f
     cmp r13, rbx                            # --execute <expr>
@@ -80,19 +80,19 @@ _cmd_tinker:
     mov r14, qword ptr [r12 + r13 * 8]
     jmp 3f
 2:  mov rdi, r14
-    call _str_len
+    call _core_str_len
     mov rsi, rax
     mov rdi, r14
     LSTR rdx, "--execute="
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     test rax, rax
     jz 1b
     add r14, 10
 3:  mov rdi, r14
-    call _str_len
+    call _core_str_len
     mov rsi, rax
     mov rdi, r14
-4:  call _trim                              # strip trailing ';' (and spaces)
+4:  call _core_trim                              # strip trailing ';' (and spaces)
     test rdx, rdx
     jz 5f
     cmp byte ptr [rax + rdx - 1], 59
@@ -102,72 +102,72 @@ _cmd_tinker:
     jmp 4b
 5:  mov r14, rax
     mov r15, rdx
-    call _arena_reset
-    call _response_reset
+    call _core_arena_reset
+    call _http_response_reset
     mov edi, HOOK_REQUEST_START             # each module's per-request state (registry)
     mov esi, REQ_HTTP
-    call _hooks_run
+    call _core_hooks_run
     mov qword ptr fs:[T_val_error], 0
     mov qword ptr fs:[T_val_exc], 0
     sub rsp, MEMJMP_SIZE                    # PHP's fatal "Allowed memory size ...":
     mov rdi, rsp                            # logged on stderr, exit status 255
-    call _mem_catch
+    call _core_mem_catch
     test rax, rax
     jnz 9f
     mov rdi, r14
     mov rsi, r15
-    call _expr_eval
+    call _lang_expr_eval
     cmp qword ptr fs:[T_val_error], 0
     jne 61f
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _val_json
+    call _core_val_json
     mov rdi, rax
     mov rsi, rdx
-    call _print
+    call _core_print
     LSTR rdi, "\n"
-    call _print_cstr
-    call _mem_uncatch
+    call _core_print_cstr
+    call _core_mem_uncatch
     mov edi, HOOK_REQUEST_END               # as PHP exits (the database: PDO's destructor)
     xor esi, esi
-    call _hooks_run
+    call _core_hooks_run
     xor eax, eax
     LEAVE
-9:  call _mem_fatal_log
+9:  call _core_mem_fatal_log
     mov eax, 255
     LEAVE
-61: call _mem_uncatch
+61: call _core_mem_uncatch
     cmp qword ptr fs:[T_val_exc], 0         # D5: a thrown exception, as the oracle
     je 6f                                   # prints it: "ERROR <class>: <message>"
     LSTR rdi, "ERROR "                      # on stdout, exit status 0
-    call _print_cstr
+    call _core_print_cstr
     mov rdi, qword ptr fs:[T_val_exc]
-    call _print_cstr
+    call _core_print_cstr
     LSTR rdi, ": "
-    call _print_cstr
+    call _core_print_cstr
     mov rdi, qword ptr fs:[T_val_error]
-    call _print_cstr
+    call _core_print_cstr
     LSTR rdi, "\n"
-    call _print_cstr
+    call _core_print_cstr
     mov edi, HOOK_REQUEST_END
     xor esi, esi
-    call _hooks_run
+    call _core_hooks_run
     xor eax, eax
     LEAVE
 6:  LSTR rdi, "tinker: "
-    call _eprint_cstr
+    call _core_eprint_cstr
     mov rdi, qword ptr fs:[T_val_error]
-    call _eprint_cstr
+    call _core_eprint_cstr
     LSTR rdi, "\n"
-    call _eprint_cstr
+    call _core_eprint_cstr
     mov edi, HOOK_REQUEST_END
     xor esi, esi
-    call _hooks_run
+    call _core_hooks_run
     mov eax, 1
     LEAVE
-8:  LSTR rdi, "Usage: ingot tinker --execute=<expression>\n"
-    call _eprint_cstr
+8:  LSTR rdi, "Usage: anvil tinker --execute=<expression>\n"
+    call _core_eprint_cstr
     mov eax, 1
     LEAVE
 
@@ -192,11 +192,11 @@ st_check:
     jnz 1f
     inc qword ptr [rip + _st_fails]
     LSTR rdi, "  FAIL "
-1:  call _print_cstr
+1:  call _core_print_cstr
     mov rdi, r12
-    call _print_cstr
+    call _core_print_cstr
     LSTR rdi, "\n"
-    call _print_cstr
+    call _core_print_cstr
     add rsp, 8
     pop r12
     pop rbx
@@ -219,8 +219,8 @@ st_check:
     call \fn
 .endm
 
-    .globl _cmd_selftest
-_cmd_selftest:
+    .globl _console_cmd_selftest
+_console_cmd_selftest:
     ENTER 64
     mov r13, rsp
     LSTR rbx, "/tmp/ingot-selftest.db"
@@ -229,91 +229,91 @@ _cmd_selftest:
     mov rbx, qword ptr [rsi + 16]
 1:  mov qword ptr [rip + _st_fails], 0
     mov rdi, rbx
-    call _sys_unlink                        # leftovers from an earlier run
+    call _platform_sys_unlink                        # leftovers from an earlier run
 
     # --- files ----------------------------------------------------------
     mov rdi, rbx
     mov esi, O_RDWR | O_CREAT | O_EXCL
     mov edx, 0x1a4                          # 0644
-    call _open3
+    call _platform_open3
     mov r12, rax
     cmp rax, 0
     CHECK ge, "open3 O_CREAT|O_EXCL creates the file"
     mov rdi, rbx
     mov esi, O_RDWR | O_CREAT | O_EXCL
     mov edx, 0x1a4
-    call _open3
+    call _platform_open3
     cmp rax, -EEXIST
     CHECK e, "open3 O_EXCL on an existing file = -EEXIST"
     LSTR r14, "hello"
-    CALL4 _sys_pwrite, r12, r14, 5, 0
+    CALL4 _platform_sys_pwrite, r12, r14, 5, 0
     cmp rax, 5
     CHECK e, "pwrite 5 bytes at 0"
     LSTR r14, "world"
-    CALL4 _sys_pwrite, r12, r14, 5, 4096
+    CALL4 _platform_sys_pwrite, r12, r14, 5, 4096
     cmp rax, 5
     CHECK e, "pwrite 5 bytes at 4096"
     mov rdi, r12
-    call _fstat_size
+    call _platform_fstat_size
     cmp rax, 4101
     CHECK e, "fstat_size = 4101"
-    CALL4 _sys_pread, r12, r13, 5, 4096
+    CALL4 _platform_sys_pread, r12, r13, 5, 4096
     cmp rax, 5
     CHECK e, "pread 5 bytes at 4096"
     mov rdi, r13
     mov esi, 5
     LSTR rdx, "world"
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     cmp rax, 1
     CHECK e, "pread data = world"
-    CALL4 _sys_pread, r12, r13, 4, 1
+    CALL4 _platform_sys_pread, r12, r13, 4, 1
     mov rdi, r13
     mov esi, 4
     LSTR rdx, "ello"
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     cmp rax, 1
     CHECK e, "pread 4 bytes at 1 = ello"
     mov qword ptr [r13], -1
     mov qword ptr [r13 + 8], -1
-    CALL4 _sys_pread, r12, r13, 16, 100
+    CALL4 _platform_sys_pread, r12, r13, 16, 100
     mov rcx, qword ptr [r13]
     or rcx, qword ptr [r13 + 8]
     sub rax, 16
     or rax, rcx
     CHECK z, "pread inside the hole reads zeros"
-    CALL4 _sys_pread, r12, r13, 16, 8192
+    CALL4 _platform_sys_pread, r12, r13, 16, 8192
     cmp rax, 0
     CHECK e, "pread past EOF = 0"
     mov rdi, r12
-    call _sys_fsync
+    call _platform_sys_fsync
     cmp rax, 0
     CHECK e, "fsync"
     mov rdi, r12
     mov esi, 3
-    call _sys_ftruncate
+    call _platform_sys_ftruncate
     cmp rax, 0
     CHECK e, "ftruncate to 3"
     mov rdi, r12
-    call _fstat_size
+    call _platform_fstat_size
     cmp rax, 3
     CHECK e, "fstat_size after ftruncate = 3"
-    CALL4 _fcntl_lock, r12, F_WRLCK, 0, 1
+    CALL4 _platform_fcntl_lock, r12, F_WRLCK, 0, 1
     cmp rax, 0
     CHECK e, "fcntl_lock F_WRLCK [0,1)"
-    CALL4 _fcntl_lock, r12, F_RDLCK, 1, 510
+    CALL4 _platform_fcntl_lock, r12, F_RDLCK, 1, 510
     cmp rax, 0
     CHECK e, "fcntl_lock F_RDLCK [1,511)"
-    CALL4 _fcntl_lock, r12, F_UNLCK, 0, 0
+    CALL4 _platform_fcntl_lock, r12, F_UNLCK, 0, 0
     cmp rax, 0
     CHECK e, "fcntl_lock F_UNLCK whole file"
-    CALL4 _fcntl_lock, -1, F_WRLCK, 0, 1
+    CALL4 _platform_fcntl_lock, -1, F_WRLCK, 0, 1
     cmp rax, -EBADF
     CHECK e, "fcntl_lock on a bad fd = -EBADF"
-    CALL4 _sys_pread, -1, r13, 1, 0
+    CALL4 _platform_sys_pread, -1, r13, 1, 0
     cmp rax, -EBADF
     CHECK e, "pread on a bad fd = -EBADF"
     mov rdi, -1
-    call _fstat_size
+    call _platform_fstat_size
     cmp rax, -EBADF
     CHECK e, "fstat_size on a bad fd = -EBADF"
     mov rdi, r12
@@ -321,35 +321,35 @@ _cmd_selftest:
     mov rdi, rbx
     mov esi, O_RDONLY
     xor edx, edx
-    call _open3
+    call _platform_open3
     mov r12, rax
-    CALL4 _sys_pread, r12, r13, 16, 0
+    CALL4 _platform_sys_pread, r12, r13, 16, 0
     cmp rax, 3
     CHECK e, "reopen O_RDONLY, pread = 3 bytes"
     mov rdi, r13
     mov esi, 3
     LSTR rdx, "hel"
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     cmp rax, 1
     CHECK e, "data survives = hel"
     LSTR r14, "x"
-    CALL4 _sys_pwrite, r12, r14, 1, 0
+    CALL4 _platform_sys_pwrite, r12, r14, 1, 0
     cmp rax, 0
     CHECK l, "pwrite on an O_RDONLY fd fails"
     mov rdi, r12
     call _close
     mov rdi, rbx
-    call _sys_unlink
+    call _platform_sys_unlink
     cmp rax, 0
     CHECK e, "unlink"
     mov rdi, rbx
-    call _sys_unlink
+    call _platform_sys_unlink
     cmp rax, -ENOENT
     CHECK e, "unlink again = -ENOENT"
     mov rdi, rbx
     mov esi, O_RDONLY
     xor edx, edx
-    call _open3
+    call _platform_open3
     cmp rax, -ENOENT
     CHECK e, "open3 a missing file = -ENOENT"
     mov rdi, rbx
@@ -359,12 +359,12 @@ _cmd_selftest:
     CHECK l, "two-argument _open still works (missing file fails)"
 
     # --- clock ----------------------------------------------------------
-    call _now_us
+    call _platform_now_us
     mov r14, rax
     xor edi, edi
     call _time
     mov r15, rax
-    call _now_us
+    call _platform_now_us
     cmp rax, r14
     CHECK ae, "now_us is monotone across two calls"
     mov rax, r14
@@ -378,7 +378,7 @@ _cmd_selftest:
 
     # --- heap -----------------------------------------------------------
     mov edi, 1
-    call _heap_alloc
+    call _core_heap_alloc
     mov r14, rax
     xor edi, edi
     test rax, rax
@@ -387,73 +387,73 @@ _cmd_selftest:
     setz dil
 2:  LSTR rsi, "heap_alloc(1) is non-null and 16-aligned"
     call st_check
-    call _heap_stats
+    call _core_heap_stats
     sub rax, 16
     sub rcx, 1
     or rax, rcx
     CHECK z, "heap_stats counts the block"
     mov rdi, r14
-    call _heap_free
+    call _core_heap_free
     mov edi, 1
-    call _heap_alloc
+    call _core_heap_alloc
     mov r15, rax
     cmp rax, r14
     CHECK e, "a freed small block is reused"
     mov rdi, r15
-    call _heap_free
-    mov r15, qword ptr [rip + _heap_bad_frees]
+    call _core_heap_free
+    mov r15, qword ptr [rip + _core_heap_bad_frees]
     mov rdi, r14
-    call _heap_free                         # double free
+    call _core_heap_free                         # double free
     mov rdi, r13
-    call _heap_free                         # not a heap pointer
-    mov rax, qword ptr [rip + _heap_bad_frees]
+    call _core_heap_free                         # not a heap pointer
+    mov rax, qword ptr [rip + _core_heap_bad_frees]
     sub rax, r15
     cmp rax, 2
     CHECK e, "double / foreign frees are ignored and counted"
     mov edi, 0x2000000
-    call _heap_alloc
+    call _core_heap_alloc
     cmp rax, 0
     CHECK e, "heap_alloc(32 MiB) = 0"
     # large blocks: a run of their own, back to the chunk pool when freed
     #   [rsp+16] live chunk bytes before  [rsp+24] the block
-    call _mem_stats
+    call _core_mem_stats
     mov qword ptr [rsp + 16], rax
     mov edi, 0x19000                        # 100 KiB → a 128 KiB run
-    call _heap_alloc
+    call _core_heap_alloc
     mov qword ptr [rsp + 24], rax
-    call _mem_stats
+    call _core_mem_stats
     sub rax, qword ptr [rsp + 16]
     cmp rax, 0x20000
     CHECK e, "a large block takes a 128 KiB run from the chunk pool"
     mov rdi, qword ptr [rsp + 24]
-    call _heap_free
-    call _mem_stats
+    call _core_heap_free
+    call _core_mem_stats
     cmp rax, qword ptr [rsp + 16]
     CHECK e, "freeing it returns the run to the pool"
     mov edi, 0x19000
-    call _heap_alloc
+    call _core_heap_alloc
     mov r14, rax
     cmp rax, qword ptr [rsp + 24]
     CHECK e, "the freed run is reused (warm list)"
     mov rdi, r14
-    call _heap_free
+    call _core_heap_free
     mov edi, 0x1000001                      # above MEMORY_ITEM_MAX (16 MiB)
-    call _heap_alloc
+    call _core_heap_alloc
     cmp rax, 0
     CHECK e, "heap_alloc above MEMORY_ITEM_MAX = 0"
     # the arena: a 3 MiB allocation and 4 MiB of 1 KiB ones grow it past
     # its first block; a reset gives everything but the first block back
     mov edi, 16
-    call _arena_alloc
-    call _arena_reset
-    call _mem_stats
+    call _core_arena_alloc
+    call _core_arena_reset
+    call _core_mem_stats
     mov qword ptr [rsp + 16], rax
     mov edi, 0x300000
-    call _arena_alloc
+    call _core_arena_alloc
     mov qword ptr [rsp + 24], rax
     xor r15d, r15d
 1:  mov edi, 0x400
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 11f
     inc r15
@@ -466,8 +466,8 @@ _cmd_selftest:
     sete dil
 12: LSTR rsi, "the arena grows past its first block (3 MiB + 4096 x 1 KiB)"
     call st_check
-    call _arena_reset
-    call _mem_stats
+    call _core_arena_reset
+    call _core_mem_stats
     cmp rax, qword ptr [rsp + 16]
     CHECK e, "arena_reset returns every block but the first"
     # churn: 64 slots, 20000 steps of an LCG. Each block gets its tag
@@ -505,7 +505,7 @@ _cmd_selftest:
     cmp byte ptr [rdi + rsi - 1], cl
     setne al
     add r13, rax
-    call _heap_free
+    call _core_heap_free
     lea rax, [rip + _st_ptrs]
     mov qword ptr [rax + r14 * 8], 0
     jmp 2b
@@ -528,7 +528,7 @@ _cmd_selftest:
 4:  inc rdi                                 # size
     lea rax, [rip + _st_sizes]
     mov qword ptr [rax + r14 * 8], rdi
-    call _heap_alloc
+    call _core_heap_alloc
     test rax, rax
     jz 5f
     lea rcx, [rip + _st_ptrs]
@@ -560,11 +560,11 @@ _cmd_selftest:
 7:  lea rax, [rip + _st_ptrs]
     mov rdi, qword ptr [rax + r14 * 8]
     mov qword ptr [rax + r14 * 8], 0
-    call _heap_free                         # 0 is a no-op
+    call _core_heap_free                         # 0 is a no-op
     inc r14
     cmp r14, 64
     jb 7b
-    call _heap_stats
+    call _core_heap_stats
     or rax, rcx
     CHECK z, "heap_stats: nothing live after freeing everything"
 
