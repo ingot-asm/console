@@ -1,49 +1,25 @@
 // ============================================================================
-//  Illuminate\Foundation\Console — the console commands (Laravel's artisan) that run outside the
-//  HTTP server (the Console Kernel's command table; _main asks it first).
+//  Illuminate\Foundation\Console — the console kernel.
+//  Its own module since phase R (Console/; MODULES.md). Commands come from the
+//  `commands` registry (include/registry.inc): every module registers its own.
+//  This file holds the console's own commands (Console/registry.s):
 //
 //    ingot tinker --execute=<expr>   evaluate one expression, print its
 //                                      json_encode + "\n" (the DB test entry)
-//    ingot db:sql <file|->           run raw SQL               (not yet: exit 2)
 //    ingot migrate[:fresh|:rollback|:status], db:seed          (not yet: exit 2)
 //    ingot __selftest [path]         file syscalls + heap self test (hidden)
-//    ingot db:dump [--all] [--check] [--reread] <file>  every b-tree as JSON lines (hidden;
-//                                      the D2 storage oracle, Database/Sqlite/Dump)
 //
-//  int _console_command(argc, argv) → exit status, or -1 when argv[1] is not
-//  one of these commands.
+//  Elsewhere: db:sql, db:dump and the hidden test hooks (Database/Sqlite).
+//
+//  int _console_command(argc, argv) → exit status, or -1 when argv[1] is no
+//  registered command.
 // ============================================================================
 .include "ingot.inc"
-.include "mem.inc"
+.include "core/mem.inc"
 
-SECTION_CONST
-.p2align 3
-l_console_table:
-    .quad c_tinker,   Lc_tinker
-    .quad c_dbsql,    Lc_dbsql
-    .quad c_migrate,  Lc_pending
-    .quad c_mfresh,   Lc_pending
-    .quad c_mrollb,   Lc_pending
-    .quad c_mstatus,  Lc_pending
-    .quad c_dbseed,   Lc_pending
-    .quad c_selftest, Lc_selftest
-    .quad c_dbdump,   _db_dump_command
-    .quad _sqlfn_name, _sqlfn_command   // hidden: SQL function library test hook (Database/Sqlite/FuncTest)
-    .quad _btw_name, _btw_command       // hidden: storage write-layer test hook (Database/Sqlite/WriteTest)
-    .quad _mt_name, _mt_command         // hidden: SQL engine thread test hook (Database/Sqlite/ThreadTest)
-    .quad _prep_name, _prep_command     // hidden: kept prepared statements / re-prepare (Database/Sqlite/PrepTest)
-    .quad 0, 0
-
-SECTION_CSTRING
-c_tinker:   .asciz "tinker"
-c_dbsql:    .asciz "db:sql"
-c_migrate:  .asciz "migrate"
-c_mfresh:   .asciz "migrate:fresh"
-c_mrollb:   .asciz "migrate:rollback"
-c_mstatus:  .asciz "migrate:status"
-c_dbseed:   .asciz "db:seed"
-c_selftest: .asciz "__selftest"
-c_dbdump:   .asciz "db:dump"
+// The command table is the `commands` registry (include/registry.inc): every
+// module registers its own (Console/registry.s: tinker, migrate*, db:seed,
+// __selftest; Database/Sqlite/registry.s: db:sql, db:dump, the test hooks).
 
 
 FN _console_command
@@ -53,36 +29,20 @@ FN _console_command
     mov x0, #-1
     cmp x19, #2
     b.lt 9f
-    LA x21, l_console_table
-1:  ldp x22, x23, [x21], #16
-    mov x0, #-1
-    cbz x22, 9f
     ldr x0, [x20, #8]
-    mov x1, x22
-    bl _str_cmp_eq
-    cbz x0, 1b
+    bl _command_find                // the commands registry (Support/Registry)
+    cbz x0, 8f
+    mov x9, x0
     mov x0, x19
     mov x1, x20
-    blr x23
+    blr x9
+    LEAVE
+8:  mov x0, #-1
 9:  LEAVE
 
-// void _eprint_cstr(cstr) — to stderr
-FN _eprint_cstr
-    stp x29, x30, [sp, #-32]!
-    mov x29, sp
-    str x19, [sp, #16]
-    mov x19, x0
-    bl _str_len
-    mov x2, x0
-    mov x1, x19
-    mov x0, #2
-    bl _write_all
-    ldr x19, [sp, #16]
-    ldp x29, x30, [sp], #32
-    ret
-
 // migrate, migrate:fresh, migrate:rollback, migrate:status, db:seed
-Lc_pending:
+    .globl _cmd_pending
+_cmd_pending:
     ENTER
     ldr x0, [x1, #8]
     bl _eprint_cstr
@@ -92,60 +52,15 @@ Lc_pending:
     LEAVE
 
 // ---------------------------------------------------------------------------
-//  db:sql <file|-> — reads the SQL text (stdin for "-"); the engine comes
-//  in a later phase.
-// ---------------------------------------------------------------------------
-Lc_dbsql:
-    ENTER
-    cmp x0, #3
-    b.lt 8f
-    ldr x19, [x1, #16]
-    bl _arena_reset
-    mov x0, x19
-    LSTR x1, "-"
-    bl _str_cmp_eq
-    cbz x0, 1f
-    mov x0, #0                      // stdin, any size (phase M: was 1 MiB)
-    bl _fd_read_heap
-    cbz x0, 7f
-    mov x20, x0
-    mov x21, x1
-    b 3f
-1:  mov x0, x19                     // (was _file_read: the arena)
-    bl _file_read_heap
-    cbz x0, 7f
-    mov x20, x0
-    mov x21, x1
-3:  LSTR x0, "DB_DATABASE"           // the database: $DB_DATABASE
-    bl _getenv
-    cbnz x0, 4f
-    LSTR x0, "database/database.sqlite"
-4:  mov x1, x20
-    mov x2, x21
-    bl _sql_cli                     // Database/Sqlite/Api
-    LEAVE
-7:  LSTR x0, "db:sql: cannot read "
-    bl _eprint_cstr
-    mov x0, x19
-    bl _eprint_cstr
-    LSTR x0, "\n"
-    bl _eprint_cstr
-    mov x0, #1
-    LEAVE
-8:  LSTR x0, "Usage: ingot db:sql <file|->\n"
-    bl _eprint_cstr
-    mov x0, #1
-    LEAVE
-
-// ---------------------------------------------------------------------------
 //  tinker --execute=<expr> (or --execute <expr>): evaluate one expression
 //  with the Blade expression engine, print json_encode(result) and "\n".
 //  Trailing `;` are allowed. A thrown PHP exception (D5) prints
 //  "ERROR <class>: <message>" on stdout, exit 0 (the oracle's format); any
 //  other engine error goes to stderr, exit 1. The database connection ends
-//  as PHP's would (_db_request_end: an open transaction is rolled back).
+//  as PHP's would (HOOK_REQUEST_END: the database rolls an open transaction back).
 // ---------------------------------------------------------------------------
-Lc_tinker:
+    .globl _cmd_tinker
+_cmd_tinker:
     ENTER
     mov x19, x0                     // argc
     mov x20, x1                     // argv
@@ -186,8 +101,9 @@ Lc_tinker:
     mov x23, x1
     bl _arena_reset
     bl _response_reset
-    bl _view_reset
-    bl _session_reset
+    mov x0, #HOOK_REQUEST_START     // each module's per-request state (registry)
+    mov x1, #REQ_HTTP
+    bl _hooks_run
     TSTG xzr, T_val_error, x9
     TSTG xzr, T_val_exc, x9
     sub sp, sp, #MEMJMP_SIZE        // PHP's fatal "Allowed memory size …":
@@ -205,7 +121,9 @@ Lc_tinker:
     bl _print_cstr
     bl _mem_uncatch
     add sp, sp, #MEMJMP_SIZE
-    bl _db_request_end              // D5: as PHP exits (PDO's destructor)
+    mov x0, #HOOK_REQUEST_END       // as PHP exits (the database: PDO's destructor)
+    mov x1, #0
+    bl _hooks_run
     mov x0, #0
     LEAVE
 9:  bl _mem_fatal_log
@@ -226,7 +144,9 @@ Lc_tinker:
     bl _print_cstr
     LSTR x0, "\n"
     bl _print_cstr
-    bl _db_request_end
+    mov x0, #HOOK_REQUEST_END
+    mov x1, #0
+    bl _hooks_run
     mov x0, #0
     LEAVE
 6:  LSTR x0, "tinker: "
@@ -235,7 +155,9 @@ Lc_tinker:
     bl _eprint_cstr
     LSTR x0, "\n"
     bl _eprint_cstr
-    bl _db_request_end
+    mov x0, #HOOK_REQUEST_END
+    mov x1, #0
+    bl _hooks_run
     mov x0, #1
     LEAVE
 8:  LSTR x0, "Usage: ingot tinker --execute=<expression>\n"
@@ -288,7 +210,8 @@ st_check:
     bl st_check
 .endm
 
-Lc_selftest:
+    .globl _cmd_selftest
+_cmd_selftest:
     ENTER
     sub sp, sp, #64
     mov x21, sp
